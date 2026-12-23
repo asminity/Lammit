@@ -1,0 +1,17 @@
+from CONFIG.config import (
+    OPENAI_MODEL,
+    OPENAI_TEMPERATURE,
+    EMBEDDING_MODEL,
+    CHUNK_SIZE,
+    CHUNK_OVERLAP,
+    RETRIEVER_K,
+)
+
+__all__ = [
+    "OPENAI_MODEL",
+    "OPENAI_TEMPERATURE",
+    "EMBEDDING_MODEL",
+    "CHUNK_SIZE",
+    "CHUNK_OVERLAP",
+    "RETRIEVER_K",
+]
