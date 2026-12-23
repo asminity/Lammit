@@ -25,7 +25,7 @@ SEMANTIC_CACHE_THRESHOLD=0.95
 From the project root in the existing chatbot environment, run the following commands in PowerShell.
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -r rag_chatbot\requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m streamlit run frontend\app.py
 ```
 

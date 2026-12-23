@@ -8,3 +8,5 @@ __pycache__/
 .pytest_cache/
 .streamlit/secrets.toml
 *.safetensors
+rag_chatbot/evaluation/history.csv
+rag_chatbot/evaluation/runs/

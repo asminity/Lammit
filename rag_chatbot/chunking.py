@@ -1,7 +1,6 @@
 ﻿"""Page-relative offsets are shared by ingestion and dataset creation."""
 
 import re
-from bisect import bisect_right
 
 HEADING = re.compile(
     r"(?m)^[ \t]*(?:#{1,6} +|(?:PART|CHAPTER|SECTION|APPENDIX)\b|"

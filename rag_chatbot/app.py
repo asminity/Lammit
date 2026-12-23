@@ -11,6 +11,24 @@ from rag import (
     build_rag_app,
 )
 
+
+def show_answer(chat):
+    st.write(chat["answer"])
+    if chat.get("cache_hit"):
+        st.caption(f"Cached answer ({chat['cache_match']})" if chat.get("cache_match") else "Cached answer")
+        if chat.get("source_labels"):
+            st.text("\n".join(chat["source_labels"]))
+    if chat.get("decision"):
+        st.caption(f"Local retrieval: {chat['decision']}")
+    if chat.get("search_query"):
+        st.text("Search query: " + chat["search_query"])
+    if chat.get("search_notice"):
+        st.info(chat["search_notice"])
+    if chat.get("context"):
+        with st.expander("🔍 View Selected Passages"):
+            st.text(chat["context"])
+
+
 st.set_page_config(
     page_title="Document CRAG Assistant",
     page_icon="📄",
@@ -128,20 +146,7 @@ if st.session_state.rag_app is not None and (uploaded_file is None or file_id ==
         with st.chat_message("user"):
             st.write(chat["question"])
         with st.chat_message("assistant"):
-            st.write(chat["answer"])
-            if chat.get("cache_hit"):
-                st.caption(f"Cached answer ({chat['cache_match']})" if chat.get("cache_match") else "Cached answer")
-                if chat.get("source_labels"):
-                    st.text("\n".join(chat["source_labels"]))
-            if chat.get("decision"):
-                st.caption(f"Local retrieval: {chat['decision']}")
-            if chat.get("search_query"):
-                st.text("Search query: " + chat["search_query"])
-            if chat.get("search_notice"):
-                st.info(chat["search_notice"])
-            if chat.get("context"):
-                with st.expander("🔍 View Selected Passages"):
-                    st.text(chat["context"])
+            show_answer(chat)
 
     # Handle new query
     if user_query:
@@ -156,35 +161,18 @@ if st.session_state.rag_app is not None and (uploaded_file is None or file_id ==
                         "context": "",
                         "answer": "",
                     })
-                    answer = result.get("answer", "No answer generated.")
-                    context = result.get("context", "")
-
-                    st.write(answer)
-                    if result["cache_hit"]:
-                        st.caption(f"Cached answer ({result['cache_match']})")
-                        if result["source_labels"]:
-                            st.text("\n".join(result["source_labels"]))
-                    else:
-                        st.caption(f"Local retrieval: {result['decision']}")
-                    if result["search_query"]:
-                        st.text("Search query: " + result["search_query"])
-                    if result["search_notice"]:
-                        st.info(result["search_notice"])
-                    if context:
-                        with st.expander("🔍 View Selected Passages"):
-                            st.text(context)
-
-                    # Save to conversation history
-                    st.session_state.chat_history.append({
+                    chat = {
                         "question": user_query,
-                        "answer": answer,
-                        "context": context,
+                        "answer": result.get("answer", "No answer generated."),
+                        "context": result.get("context", ""),
                         "decision": result.get("decision"),
                         "cache_hit": result["cache_hit"],
                         "cache_match": result.get("cache_match"),
                         "source_labels": result.get("source_labels", []),
                         "search_query": result["search_query"],
                         "search_notice": result["search_notice"],
-                    })
+                    }
+                    show_answer(chat)
+                    st.session_state.chat_history.append(chat)
                 except Exception as e:
                     st.error(f"Error during query execution: {e}")
