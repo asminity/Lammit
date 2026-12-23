@@ -1,0 +1,14 @@
+{
+  "title": "Constitution of India",
+  "edition": "2026-05-01",
+  "sha256": "3759424acd00ea67143ae00aecf58d6f07cd136114309af5ca3ca0d739bb957b",
+  "pages": 402,
+  "chunks": 1226,
+  "chunk_size": 1000,
+  "overlap": 200,
+  "parents": 523,
+  "questions": 82,
+  "answerable": 71,
+  "evidence_spans": 84,
+  "strategy": "section-window-v1"
+}
