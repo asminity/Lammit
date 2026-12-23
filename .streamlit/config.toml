@@ -1,0 +1,3 @@
+[server]
+# The T5 evaluator imports Transformers, whose optional modules load on attribute access.
+fileWatcherType = "none"
