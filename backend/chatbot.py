@@ -7,17 +7,15 @@ from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
-from backend.config import CHAT_MODEL
+from backend.config import CHAT_MODEL, SUMMARY_MODEL, SUMMARY_TRIGGER
 from backend.storage import get_checkpointer, list_documents
 from backend.tools.registry import tools
 
-SUMMARY_TRIGGER = 12
 SYSTEM_PROMPT = SystemMessage(
     content="You are a helpful assistant. Give concise, direct answers and acknowledge uncertainty."
 )
-summary_model = ChatOpenAI(model=CHAT_MODEL)
-llm = summary_model.bind_tools(tools)
-
+llm = ChatOpenAI(model=CHAT_MODEL).bind_tools(tools)
+summary_model = ChatOpenAI(model=SUMMARY_MODEL)
 
 class ChatState(MessagesState):
     summary: str

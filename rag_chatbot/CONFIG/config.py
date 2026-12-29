@@ -4,8 +4,11 @@ from pathlib import Path
 from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
-# Model and LLM Settings
+# Document Q&A model settings for both apps. OPENAI_MODEL preserves the shared default.
 OPENAI_MODEL: str = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+CRAG_ANSWER_MODEL: str = os.getenv("CRAG_ANSWER_MODEL", OPENAI_MODEL)       # Answer from evidence
+CRAG_RECOVERY_MODEL: str = os.getenv("CRAG_RECOVERY_MODEL", OPENAI_MODEL)   # Recheck local passages
+# Rewrite the question for web search when document evidence is insufficient.
 CRAG_REWRITE_MODEL: str = os.getenv("CRAG_REWRITE_MODEL", "gpt-4o-mini")
 OPENAI_TEMPERATURE: float = float(os.getenv("OPENAI_TEMPERATURE", "0.0"))
 

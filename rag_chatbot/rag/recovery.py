@@ -6,7 +6,7 @@ from langchain_openai import ChatOpenAI
 from openai import OpenAIError
 from pydantic import BaseModel
 
-from CONFIG.config import OPENAI_MODEL
+from CONFIG.config import CRAG_RECOVERY_MODEL
 from rag.state import RAGState
 
 
@@ -18,7 +18,7 @@ def recover_local(state: RAGState):
     passages = state["passages"]
     try:
         selector = ChatOpenAI(
-            model=OPENAI_MODEL, max_retries=0, timeout=20
+            model=CRAG_RECOVERY_MODEL, max_retries=0, timeout=20
         ).with_structured_output(Selection)
         result = selector.invoke(
             [

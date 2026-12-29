@@ -1,9 +1,9 @@
 from langchain_core.messages import SystemMessage, HumanMessage
 from langchain_openai import ChatOpenAI
 
-from backend.config import CHAT_MODEL
+from backend.config import TITLE_MODEL
 
-llm = ChatOpenAI(model=CHAT_MODEL)
+llm = ChatOpenAI(model=TITLE_MODEL)
 
 
 async def generate_title_with_ai(messages: list, thread_id: str = None) -> str:

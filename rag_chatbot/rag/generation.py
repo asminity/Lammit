@@ -8,7 +8,6 @@ from langchain_openai import ChatOpenAI
 
 import rag_cache
 from CONFIG import config
-from CONFIG.config import OPENAI_MODEL, OPENAI_TEMPERATURE
 from rag.state import RAGState
 
 
@@ -39,8 +38,8 @@ RAG_PROMPT = ChatPromptTemplate.from_messages(
 def create_generate_node(prompt: Optional[ChatPromptTemplate] = None):
     """Create the generation node for the LangGraph workflow using env configurations."""
     llm = ChatOpenAI(
-        model=OPENAI_MODEL,
-        temperature=OPENAI_TEMPERATURE,
+        model=config.CRAG_ANSWER_MODEL,
+        temperature=config.OPENAI_TEMPERATURE,
         api_key=os.getenv("OPENAI_API_KEY"),
     )
     rag_prompt = prompt or RAG_PROMPT
