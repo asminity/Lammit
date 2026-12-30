@@ -11,8 +11,6 @@ if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
 from backend.auth import account_session, resolve_google_session
-from backend.config import MEMORY_ENABLED
-from backend.memory import list_saved_facts, stop_using_fact
 from backend.storage import (
     ConversationUnavailable,
     create_thread,
@@ -21,6 +19,7 @@ from backend.storage import (
     save_attachment_thread_title,
 )
 from frontend.async_bridge import run_async, stream_async
+from frontend.saved_memories import show_saved_memories
 
 logger = logging.getLogger(__name__)
 
@@ -42,33 +41,6 @@ def show_evidence(info):
     if info["context"]:
         with st.expander("View selected passages"):
             st.text(info["context"])
-
-
-def show_saved_memories():
-    if not MEMORY_ENABLED:
-        return
-    with st.sidebar.expander("Saved memories"):
-        if not st.toggle("View saved facts"):
-            return
-        try:
-            facts = run_async(list_saved_facts())
-        except Exception:
-            st.warning("Saved memories are temporarily unavailable.")
-            return
-
-        if not facts:
-            st.caption("No saved facts yet.")
-        for fact in facts:
-            st.text(fact["fact"])
-            if st.button("Stop using this fact", key=f"forget_{fact['id']}"):
-                try:
-                    run_async(stop_using_fact(fact["id"]))
-                except PermissionError:
-                    st.warning("This saved fact is unavailable.")
-                except Exception:
-                    st.error("Could not update the saved fact. Try again.")
-                else:
-                    st.rerun()
 
 
 def upload_files(thread_id, files, mode_key):

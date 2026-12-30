@@ -11,4 +11,4 @@ yfinance==1.9.0
 
 # Memory requirements
 openai>=2.45,<4
-neo4j-graph-ltm==0.1.1
+neo4j-graph-ltm==0.1.2
