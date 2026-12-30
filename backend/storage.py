@@ -1,32 +1,25 @@
 """PostgreSQL storage for conversations, documents and retrieval caches."""
 import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
+from uuid import UUID, uuid4
 
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
+from backend.auth import Account, GOOGLE_ISSUER, current_account
 from backend.config import DB_URI
 
 connection_kwargs = {"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row}
 SCHEMA_DIR = Path(__file__).parent / "sql"
-UPSERT_TITLE = """
-INSERT INTO chat_threads (thread_id, title)
-VALUES (%s, %s)
-ON CONFLICT (thread_id)
-DO UPDATE SET
-    title = EXCLUDED.title,
-    updated_at = CURRENT_TIMESTAMP
-"""
-LIST_TITLES = """
-SELECT thread_id, title
-FROM chat_threads
-WHERE thread_id <> 'rag:standalone'
-ORDER BY updated_at DESC
-"""
-DELETE_TITLE = """
-DELETE FROM chat_threads WHERE thread_id = %s
-"""
+STANDALONE = "rag:standalone"
+
+
+class ConversationUnavailable(PermissionError):
+    def __init__(self):
+        super().__init__("This conversation or attachment is unavailable.")
 
 
 async_pool = AsyncConnectionPool(conninfo=DB_URI, max_size=20, kwargs=connection_kwargs, open=False)
@@ -73,53 +66,120 @@ async def close_storage():
     await async_pool.close()
 
 
-async def retrieve_all_threads_async():
-    saver = await get_checkpointer()
-    return {item.config["configurable"]["thread_id"] async for item in saver.alist(None)}
-
-
-async def save_thread_title_async(thread_id: str, title: str):
-    await get_checkpointer()
-    async with async_pool.connection() as conn:
-        await conn.execute(UPSERT_TITLE, (thread_id, title))
-
-
-async def retrieve_all_thread_metadata_async():
-    await get_checkpointer()
-    async with async_pool.connection() as conn:
-        cursor = await conn.execute(LIST_TITLES)
-        return await cursor.fetchall()
-
-
-async def delete_thread_metadata_async(thread_id: str):
-    await get_checkpointer()
-    async with async_pool.connection() as conn:
-        await conn.execute(DELETE_TITLE, (thread_id,))
-
-
-async def delete_conversation_async(thread_id: str):
-    await get_checkpointer()
-    async with async_pool.connection() as conn:
-        async with conn.transaction():
-            await AsyncPostgresSaver(conn).adelete_thread(thread_id)
-            await conn.execute(DELETE_TITLE, (thread_id,))
-
-
-async def list_documents(thread_id: str):
+async def resolve_account(subject, email, name):
     await get_checkpointer()
     async with async_pool.connection() as conn:
         cursor = await conn.execute(
-            """SELECT document_id::text AS id, filename FROM documents
-               WHERE thread_id = %s ORDER BY created_at, document_id""",
-            (thread_id,),
+            """INSERT INTO users (issuer, subject, email, name)
+               VALUES (%s, %s, %s, %s)
+               ON CONFLICT (issuer, subject) DO UPDATE
+                   SET email = EXCLUDED.email, name = EXCLUDED.name
+               RETURNING id""",
+            (GOOGLE_ISSUER, subject, email, name),
+        )
+        return Account((await cursor.fetchone())["id"], subject, email, name)
+
+
+async def create_thread():
+    owner = current_account().id
+    await get_checkpointer()
+    thread_id = str(uuid4())
+    async with async_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO chat_threads (thread_id, title, user_id) VALUES (%s, 'New Chat', %s)",
+            (thread_id, owner),
+        )
+    return thread_id
+
+
+async def _require_thread(conn, thread_id, owner):
+    cursor = await conn.execute(
+        "SELECT 1 FROM chat_threads WHERE thread_id = %s AND user_id = %s",
+        (thread_id, owner),
+    )
+    if await cursor.fetchone() is None:
+        raise ConversationUnavailable()
+
+
+@asynccontextmanager
+async def owned_thread(thread_id: str):
+    """Serialize checkpoint and document work with deletion across app processes."""
+    owner = current_account().id
+    if not thread_id or thread_id == STANDALONE:
+        raise ConversationUnavailable()
+    await get_checkpointer()
+    # Keep long-running turn locks off the checkpoint pool. Operations inside
+    # the lock (including LangGraph) can still acquire pool connections.
+    async with await AsyncConnection.connect(
+        DB_URI, connect_timeout=8, **connection_kwargs
+    ) as conn:
+        await _require_thread(conn, thread_id, owner)
+        await conn.execute(
+            "SELECT pg_advisory_lock(hashtextextended(%s, 0))", ("chat:" + thread_id,)
+        )
+        await _require_thread(conn, thread_id, owner)
+        yield conn
+
+
+async def save_thread_title_async(thread_id: str, title: str):
+    async with owned_thread(thread_id) as conn:
+        await conn.execute(
+            """UPDATE chat_threads SET title = %s, updated_at = CURRENT_TIMESTAMP
+               WHERE thread_id = %s AND user_id = %s""",
+            (title, thread_id, current_account().id),
+        )
+
+
+async def retrieve_all_thread_metadata_async():
+    owner = current_account().id
+    await get_checkpointer()
+    async with async_pool.connection() as conn:
+        cursor = await conn.execute(
+            """SELECT thread_id, title FROM chat_threads WHERE user_id = %s
+               ORDER BY updated_at DESC""",
+            (owner,),
         )
         return await cursor.fetchall()
 
 
-async def remove_document(thread_id: str, document_id: str):
+async def delete_conversation_async(thread_id: str):
+    async with owned_thread(thread_id) as conn:
+        async with conn.transaction():
+            await AsyncPostgresSaver(conn).adelete_thread(thread_id)
+            await conn.execute(
+                "DELETE FROM chat_threads WHERE thread_id = %s AND user_id = %s",
+                (thread_id, current_account().id),
+            )
+
+
+async def list_documents(thread_id: str):
+    owner = current_account().id
     await get_checkpointer()
     async with async_pool.connection() as conn:
-        await conn.execute(
-            "DELETE FROM documents WHERE thread_id = %s AND document_id = %s",
-            (thread_id, document_id),
+        cursor = await conn.execute(
+            """SELECT d.document_id::text AS id, d.filename
+               FROM chat_threads t LEFT JOIN documents d USING (thread_id)
+               WHERE t.thread_id = %s AND t.user_id = %s
+               ORDER BY d.created_at, d.document_id""",
+            (thread_id, owner),
         )
+        rows = await cursor.fetchall()
+    if not rows:
+        raise ConversationUnavailable()
+    return [row for row in rows if row["id"] is not None]
+
+
+async def remove_document(thread_id: str, document_id: str):
+    async with owned_thread(thread_id) as conn:
+        try:
+            document_id = UUID(document_id)
+        except ValueError:
+            raise ConversationUnavailable() from None
+        cursor = await conn.execute(
+            """DELETE FROM documents d USING chat_threads t
+               WHERE d.thread_id = t.thread_id AND t.thread_id = %s
+                 AND t.user_id = %s AND d.document_id = %s""",
+            (thread_id, current_account().id, document_id),
+        )
+        if not cursor.rowcount:
+            raise ConversationUnavailable()

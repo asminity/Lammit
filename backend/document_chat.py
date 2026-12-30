@@ -1,20 +1,33 @@
 ﻿"""Adapter for the standalone synchronous CRAG pipeline. Run in a worker thread."""
 
+import asyncio
 import hashlib
 import sys
+from contextvars import Context
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+from backend.storage import list_documents, owned_thread
 
 # The standalone app and CLI resolve their modules from this directory.
 RAG_ROOT = str(Path(__file__).resolve().parents[1] / "rag_chatbot")
 if RAG_ROOT not in sys.path:
     sys.path.insert(0, RAG_ROOT)
 
-from rag import build_rag_app, load_pdf_documents, load_text_documents
-from rag.vectorstore import ThreadRetriever, create_retriever
+async def index_file(thread_id: str, filename: str, data: bytes):
+    async with owned_thread(thread_id):
+        worker = asyncio.create_task(asyncio.to_thread(_index_file, thread_id, filename, data))
+        try:
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            await asyncio.gather(worker, return_exceptions=True)
+            raise
 
 
-def index_file(thread_id: str, filename: str, data: bytes):
+def _index_file(thread_id: str, filename: str, data: bytes):
+    from rag import load_pdf_documents, load_text_documents
+    from rag.vectorstore import create_retriever
+
     name = Path(filename).name
     suffix = Path(name).suffix.lower()
     if suffix not in {".pdf", ".txt"}:
@@ -33,7 +46,18 @@ def index_file(thread_id: str, filename: str, data: bytes):
     return count, retriever.reused
 
 
-def answer_question(thread_id, ids, question):
+async def answer_question(thread_id, question):
+    ids = [doc["id"] for doc in await list_documents(thread_id)]
+    if not ids:
+        raise ValueError("The attachments were removed. Refresh this conversation.")
+    # Keep the sync graph and its internal LLM streams out of chat checkpoints.
+    return await asyncio.to_thread(Context().run, _answer_question, thread_id, ids, question)
+
+
+def _answer_question(thread_id, ids, question):
+    from rag import build_rag_app
+    from rag.vectorstore import ThreadRetriever
+
     graph = build_rag_app(ThreadRetriever(thread_id, ids))
     result = graph.invoke({"question": question, "context": "", "answer": ""})
     if result["cache_hit"]:

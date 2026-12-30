@@ -7,6 +7,7 @@ import threading
 
 import streamlit as st
 
+from backend.memory import close_memory
 from backend.storage import close_storage
 
 
@@ -18,8 +19,14 @@ def background_loop():
 
     @atexit.register
     def close_loop():
+        async def close_services():
+            try:
+                await close_memory()
+            finally:
+                await close_storage()
+
         try:
-            asyncio.run_coroutine_threadsafe(close_storage(), loop).result()
+            asyncio.run_coroutine_threadsafe(close_services(), loop).result()
         finally:
             loop.call_soon_threadsafe(loop.stop)
             worker.join()
@@ -50,9 +57,11 @@ def stream_async(async_gen):
         finally:
             q.put(_DONE)
 
-    asyncio.run_coroutine_threadsafe(_runner(), _loop)
-
-    while (item := q.get()) is not _DONE:
-        if isinstance(item, Exception):
-            raise item
-        yield item
+    future = asyncio.run_coroutine_threadsafe(_runner(), _loop)
+    try:
+        while (item := q.get()) is not _DONE:
+            if isinstance(item, Exception):
+                raise item
+            yield item
+    finally:
+        future.cancel()

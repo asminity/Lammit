@@ -22,6 +22,9 @@ tools = [
     get_stock_price,
     youtube_tool,
     amazon_tool,
+]
+
+gmail_tools = [
     read_gmail_messages,
     send_gmail_message,
 ]

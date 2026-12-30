@@ -43,10 +43,11 @@ def store_chunks(thread, filename, digest, chunks, model):
         if db.execute("SELECT to_regclass('answer_cache')").fetchone()[0] is None:
             db.execute("SELECT pg_advisory_xact_lock(hashtext('chatbot.document_schema'))")
             db.execute(SCHEMA.with_name("answer_cache.sql").read_text(), prepare=False)
-        db.execute(
-            "INSERT INTO chat_threads(thread_id,title) VALUES (%s,%s) ON CONFLICT DO NOTHING",
-            (thread, "Document Q&A"),
-        )
+        if thread == STANDALONE:
+            db.execute(
+                "INSERT INTO chat_threads(thread_id,title) VALUES (%s,%s) ON CONFLICT DO NOTHING",
+                (thread, "Document Q&A"),
+            )
         db.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (thread + digest,)
         )

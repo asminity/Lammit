@@ -9,6 +9,7 @@ import re
 from typing import Optional
 from dotenv import load_dotenv, find_dotenv
 from langchain_core.tools import tool
+from backend.auth import current_account
 
 load_dotenv(find_dotenv())
 
@@ -20,6 +21,8 @@ GMAIL_SMTP_PORT = 465
 
 def _get_gmail_credentials() -> tuple[Optional[str], Optional[str]]:
     """Retrieve Gmail credentials from environment variables."""
+    if not current_account().is_owner:
+        raise PermissionError("Gmail tools are unavailable for this account.")
     email_address = os.getenv("GMAIL_EMAIL") or os.getenv("GMAIL_USER")
     app_password = os.getenv("GMAIL_APP_PASSWORD") or os.getenv("GMAIL_PASSWORD")
     if app_password:

@@ -1,12 +1,12 @@
-"""Conversation navigation and session history for the main Streamlit app."""
-
-import uuid
+"""Conversation navigation for the authenticated Streamlit app."""
 
 import streamlit as st
 from langchain_core.messages import AIMessage, HumanMessage
 
-from backend.chatbot import ensure_initialized
+from backend.auth import account_session, resolve_google_session
+from backend.chatbot import load_history
 from backend.storage import (
+    ConversationUnavailable,
     delete_conversation_async,
     retrieve_all_thread_metadata_async,
     save_thread_title_async,
@@ -14,56 +14,44 @@ from backend.storage import (
 from frontend.async_bridge import run_async
 
 
-def add_thread(thread_id: str, title: str = None):
-    if thread_id in st.session_state.thread_history:
-        st.session_state.thread_history.remove(thread_id)
-    st.session_state.thread_history.insert(0, thread_id)
-
-    if title:
-        st.session_state.thread_titles[thread_id] = title
-        run_async(save_thread_title_async(thread_id, title))
-
-
 def reset_chat():
-    """Start a new conversation thread and reset active messages."""
-    new_thread_id = str(uuid.uuid4())
-    add_thread(new_thread_id)
-    st.session_state.thread_id = new_thread_id
+    st.session_state.thread_id = None
     st.session_state.messages = []
+
+
+def set_title(thread_id: str, title: str):
+    run_async(save_thread_title_async(thread_id, title))
 
 
 @st.dialog("Delete conversation?")
 def confirm_delete(thread_id: str, title: str):
-    st.text(f'Permanently delete "{title}" and its messages and documents?')
+    st.text(f'Permanently delete "{title}" and its messages and documents from PostgreSQL?')
+    st.info("Saved facts and their source messages may remain in Neo4j.")
     cancel, confirm = st.columns(2)
     if cancel.button("Cancel", width="stretch"):
         st.rerun()
-    if confirm.button("Delete", type="primary", key="confirm_delete", width="stretch"):
+    if confirm.button("Delete", type="primary", width="stretch"):
         try:
-            run_async(delete_conversation_async(thread_id))
+            # Dialog interaction reruns independently of the main script.
+            account = run_async(resolve_google_session(dict(st.user)))
+            with account_session(account):
+                run_async(delete_conversation_async(thread_id))
         except Exception:
             st.error("Could not delete this conversation. Please try again.")
             return
 
-        st.session_state.thread_history.remove(thread_id)
-        st.session_state.thread_titles.pop(thread_id, None)
+        st.session_state.pending_turns.pop(thread_id, None)
         if thread_id == st.session_state.thread_id:
             reset_chat()
         st.rerun()
 
 
 def load_thread(thread_id: str):
-    """Switch active conversation to a selected thread and load history."""
+    raw_messages = run_async(load_history(thread_id))
     st.session_state.thread_id = thread_id
-
-    async def _get_thread_messages():
-        bot = await ensure_initialized()
-        state = await bot.aget_state({"configurable": {"thread_id": thread_id}})
-        return state.values.get("messages", [])
-
-    raw_messages = run_async(_get_thread_messages())
     st.session_state.messages = [
         {
+            "id": m.id,
             "role": "user" if isinstance(m, HumanMessage) else "assistant",
             "content": m.content,
             "rag": m.response_metadata.get("rag"),
@@ -75,52 +63,54 @@ def load_thread(thread_id: str):
     ]
 
 
-def init_session_state():
-    if "thread_history" not in st.session_state:
-        thread_metadata = run_async(retrieve_all_thread_metadata_async())
+def init_session_state(account):
+    if st.session_state.get("account_id") != account.id:
+        st.session_state.clear()
+        st.session_state.account_id = account.id
+        st.session_state.pending_turns = {}
+        reset_chat()
 
-        st.session_state.thread_history = [row["thread_id"] for row in thread_metadata]
-
-        st.session_state.thread_titles = {
-            row["thread_id"]: row["title"] for row in thread_metadata
-        }
-
-    if "messages" not in st.session_state:
-        st.session_state.messages = []
-
-    if "thread_id" not in st.session_state:
+    thread_metadata = run_async(retrieve_all_thread_metadata_async())
+    st.session_state.thread_titles = {
+        row["thread_id"]: row["title"] for row in thread_metadata
+    }
+    thread_id = st.session_state.thread_id
+    if thread_id is not None and thread_id not in st.session_state.thread_titles:
+        st.session_state.pending_turns.pop(thread_id, None)
         reset_chat()
 
 
 def show_conversation_sidebar():
-    st.sidebar.title("Control panel")
-
     with st.sidebar:
-        if st.button("New Chat", use_container_width=True):
+        if st.button("New Chat", width="stretch"):
             reset_chat()
             st.rerun()
 
         st.subheader("Past Conversations")
-        if not st.session_state.thread_history:
+        if not st.session_state.thread_titles:
             st.caption("No past conversations yet.")
-        else:
-            for tid in st.session_state.thread_history:
-                title = st.session_state.thread_titles.get(tid, f"Chat {tid[:8]}")
-                is_active = tid == st.session_state.thread_id
-                btn_label = f"> {title}" if is_active else f" {title}"
-                conversation, actions = st.columns([4, 1], gap="small")
-                if conversation.button(
-                    btn_label,
-                    key=f"thread_{tid}",
-                    use_container_width=True,
-                    disabled=is_active,
-                ):
+        for tid, title in st.session_state.thread_titles.items():
+            is_active = tid == st.session_state.thread_id
+            conversation, actions = st.columns([4, 1], gap="small")
+            if conversation.button(
+                f"> {title}" if is_active else title,
+                key=f"thread_{tid}",
+                width="stretch",
+                disabled=is_active,
+            ):
+                try:
                     load_thread(tid)
-                    st.rerun()
-                if actions.button(
-                    ":material/delete_outline:",
-                    key=f"delete_{tid}",
-                    help=f"Delete conversation: {title}",
-                    width="stretch",
-                ):
+                except ConversationUnavailable:
+                    st.toast("This conversation is unavailable.")
+                st.rerun()
+            with actions.popover(":material/more_vert:", help=f"Actions for {title}"):
+                with st.form(f"rename_{tid}"):
+                    new_title = st.text_input("Chat title", value=title, max_chars=120)
+                    if st.form_submit_button("Rename") and new_title.strip():
+                        try:
+                            set_title(tid, new_title.strip())
+                        except ConversationUnavailable:
+                            st.toast("This conversation is unavailable.")
+                        st.rerun()
+                if st.button("Delete conversation", key=f"delete_{tid}"):
                     confirm_delete(tid, title)

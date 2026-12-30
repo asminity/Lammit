@@ -1,10 +1,26 @@
 -- AsyncPostgresSaver.setup() owns checkpoints and its supporting tables.
+CREATE TABLE IF NOT EXISTS users (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    issuer TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    email TEXT,
+    name TEXT,
+    UNIQUE (issuer, subject)
+);
+
 CREATE TABLE IF NOT EXISTS chat_threads (
     thread_id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    user_id UUID REFERENCES users(id),
+    CONSTRAINT chat_thread_owner CHECK (
+        (thread_id = 'rag:standalone') = (user_id IS NULL)
+    )
 );
+
+CREATE INDEX IF NOT EXISTS chat_threads_user_updated_idx
+    ON chat_threads(user_id, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS documents (
     document_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
