@@ -1,4 +1,5 @@
 -r rag_chatbot/requirements.txt
+streamlit[auth]>=1.65,<2
 langgraph-checkpoint-postgres==3.3.0
 psycopg-pool==3.3.4
 requests==2.34.2
@@ -7,3 +8,7 @@ arxiv==4.1.1
 wikipedia==1.4.0
 google-search-results==2.4.2
 yfinance==1.9.0
+
+# Memory requirements
+openai>=2.45,<4
+neo4j-graph-ltm==0.1.1
