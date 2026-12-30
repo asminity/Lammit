@@ -19,6 +19,9 @@ CREATE TABLE IF NOT EXISTS chat_threads (
     )
 );
 
+ALTER TABLE chat_threads ADD COLUMN IF NOT EXISTS title_source TEXT
+    CHECK (title_source IN ('manual', 'attachment', 'generated'));
+
 CREATE INDEX IF NOT EXISTS chat_threads_user_updated_idx
     ON chat_threads(user_id, updated_at DESC);
 

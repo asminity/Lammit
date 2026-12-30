@@ -15,6 +15,10 @@ from backend.config import DB_URI
 connection_kwargs = {"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row}
 SCHEMA_DIR = Path(__file__).parent / "sql"
 STANDALONE = "rag:standalone"
+DEFAULT_THREAD_TITLE = "New Chat"
+# Older rows lack title provenance. A prior title edit changed updated_at.
+_UNTITLED_THREAD = "(title_source IS NULL AND title = %s AND created_at = updated_at)"
+_AUTO_TITLE_ELIGIBLE = f"({_UNTITLED_THREAD} OR title_source = 'attachment')"
 
 
 class ConversationUnavailable(PermissionError):
@@ -80,14 +84,27 @@ async def resolve_account(subject, email, name):
         return Account((await cursor.fetchone())["id"], subject, email, name)
 
 
+async def get_account(account_id: UUID) -> Account | None:
+    await get_checkpointer()
+    async with async_pool.connection() as conn:
+        cursor = await conn.execute(
+            "SELECT id, subject, email, name FROM users WHERE id = %s AND issuer = %s",
+            (account_id, GOOGLE_ISSUER),
+        )
+        row = await cursor.fetchone()
+    if row is None:
+        return None
+    return Account(row["id"], row["subject"], row["email"], row["name"])
+
+
 async def create_thread():
     owner = current_account().id
     await get_checkpointer()
     thread_id = str(uuid4())
     async with async_pool.connection() as conn:
         await conn.execute(
-            "INSERT INTO chat_threads (thread_id, title, user_id) VALUES (%s, 'New Chat', %s)",
-            (thread_id, owner),
+            "INSERT INTO chat_threads (thread_id, title, user_id) VALUES (%s, %s, %s)",
+            (thread_id, DEFAULT_THREAD_TITLE, owner),
         )
     return thread_id
 
@@ -99,6 +116,13 @@ async def _require_thread(conn, thread_id, owner):
     )
     if await cursor.fetchone() is None:
         raise ConversationUnavailable()
+
+
+async def require_owned_thread(thread_id: str):
+    owner = current_account().id
+    await get_checkpointer()
+    async with async_pool.connection() as conn:
+        await _require_thread(conn, thread_id, owner)
 
 
 @asynccontextmanager
@@ -124,9 +148,46 @@ async def owned_thread(thread_id: str):
 async def save_thread_title_async(thread_id: str, title: str):
     async with owned_thread(thread_id) as conn:
         await conn.execute(
-            """UPDATE chat_threads SET title = %s, updated_at = CURRENT_TIMESTAMP
+            """UPDATE chat_threads SET title = %s, title_source = 'manual', updated_at = CURRENT_TIMESTAMP
                WHERE thread_id = %s AND user_id = %s""",
             (title, thread_id, current_account().id),
+        )
+
+
+async def can_generate_thread_title(thread_id: str) -> bool:
+    owner = current_account().id
+    await get_checkpointer()
+    async with async_pool.connection() as conn:
+        cursor = await conn.execute(
+            f"SELECT 1 FROM chat_threads WHERE thread_id = %s AND user_id = %s AND {_AUTO_TITLE_ELIGIBLE}",
+            (thread_id, owner, DEFAULT_THREAD_TITLE),
+        )
+        return await cursor.fetchone() is not None
+
+
+async def save_generated_thread_title(thread_id: str, title: str) -> bool:
+    owner = current_account().id
+    await get_checkpointer()
+    async with async_pool.connection() as conn:
+        cursor = await conn.execute(
+            f"""UPDATE chat_threads SET title = %s, title_source = 'generated', updated_at = CURRENT_TIMESTAMP
+                WHERE thread_id = %s AND user_id = %s AND {_AUTO_TITLE_ELIGIBLE}""",
+            (title, thread_id, owner, DEFAULT_THREAD_TITLE),
+        )
+        return cursor.rowcount == 1
+
+
+async def save_attachment_thread_title(thread_id: str):
+    owner = current_account().id
+    await get_checkpointer()
+    async with async_pool.connection() as conn:
+        await conn.execute(
+            f"""UPDATE chat_threads
+                SET title = first_document.filename, title_source = 'attachment', updated_at = CURRENT_TIMESTAMP
+                FROM (SELECT filename FROM documents WHERE thread_id = %s
+                      ORDER BY created_at, document_id LIMIT 1) AS first_document
+                WHERE chat_threads.thread_id = %s AND user_id = %s AND {_UNTITLED_THREAD}""",
+            (thread_id, thread_id, owner, DEFAULT_THREAD_TITLE),
         )
 
 

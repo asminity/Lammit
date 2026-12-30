@@ -1,10 +1,9 @@
 """Conversation navigation for the authenticated Streamlit app."""
 
 import streamlit as st
-from langchain_core.messages import AIMessage, HumanMessage
 
 from backend.auth import account_session, resolve_google_session
-from backend.chatbot import load_history
+from backend.chatbot import load_visible_history
 from backend.storage import (
     ConversationUnavailable,
     delete_conversation_async,
@@ -47,20 +46,9 @@ def confirm_delete(thread_id: str, title: str):
 
 
 def load_thread(thread_id: str):
-    raw_messages = run_async(load_history(thread_id))
+    messages = run_async(load_visible_history(thread_id))
     st.session_state.thread_id = thread_id
-    st.session_state.messages = [
-        {
-            "id": m.id,
-            "role": "user" if isinstance(m, HumanMessage) else "assistant",
-            "content": m.content,
-            "rag": m.response_metadata.get("rag"),
-        }
-        for m in raw_messages
-        if isinstance(m, (HumanMessage, AIMessage))
-        and m.content
-        and str(m.content).strip()
-    ]
+    st.session_state.messages = messages
 
 
 def init_session_state(account):

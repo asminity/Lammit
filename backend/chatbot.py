@@ -28,8 +28,8 @@ summary_model = ChatOpenAI(model=SUMMARY_MODEL)
 @dataclass(frozen=True)
 class ChatTurn:
     text: str
-    id: str = field(default_factory=lambda: str(uuid4()), init=False)
-    occurred_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc), init=False)
+    id: str = field(default_factory=lambda: str(uuid4()), kw_only=True)
+    occurred_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc), kw_only=True)
 
 
 @dataclass
@@ -152,6 +152,21 @@ async def load_history(thread_id: str):
         bot = await _get_bot()
         state = await bot.aget_state({"configurable": {"thread_id": thread_id}})
         return state.values.get("messages", [])
+
+
+async def load_visible_history(thread_id: str):
+    return [
+        {
+            "id": message.id,
+            "role": "user" if isinstance(message, HumanMessage) else "assistant",
+            "content": message.content,
+            "rag": message.response_metadata.get("rag"),
+        }
+        for message in await load_history(thread_id)
+        if isinstance(message, (HumanMessage, AIMessage))
+        and message.content
+        and str(message.content).strip()
+    ]
 
 
 async def run_turn(turn: ChatTurn, thread_id: str, *, use_documents=None, stream=False):

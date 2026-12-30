@@ -13,7 +13,13 @@ if project_root not in sys.path:
 from backend.auth import account_session, resolve_google_session
 from backend.config import MEMORY_ENABLED
 from backend.memory import list_saved_facts, stop_using_fact
-from backend.storage import ConversationUnavailable, create_thread, list_documents, remove_document
+from backend.storage import (
+    ConversationUnavailable,
+    create_thread,
+    list_documents,
+    remove_document,
+    save_attachment_thread_title,
+)
 from frontend.async_bridge import run_async, stream_async
 
 logger = logging.getLogger(__name__)
@@ -148,8 +154,8 @@ def reply_to_turn(turn, thread_id, use_documents):
 
 def show_chat(account):
     from backend.chatbot import ChatTurn
-    from backend.thread_title import generate_title_with_ai
-    from frontend.conversations import init_session_state, reset_chat, set_title, show_conversation_sidebar
+    from backend.thread_title import generate_automatic_thread_title
+    from frontend.conversations import init_session_state, reset_chat, show_conversation_sidebar
 
     init_session_state(account)
     with st.sidebar:
@@ -213,10 +219,8 @@ def show_chat(account):
         st.warning("Question paused. Check the attached files before sending it again.")
         st.stop()
 
-    title = st.session_state.thread_titles.get(thread_id)
     if files and not prompt:
-        if title in (None, "New Chat"):
-            set_title(thread_id, documents[0]["filename"])
+        run_async(save_attachment_thread_title(thread_id))
         st.rerun()
 
     if prompt:
@@ -257,14 +261,8 @@ def show_chat(account):
         "content": reply.content,
         "rag": reply.response_metadata.get("rag"),
     })
-    if title in (None, "New Chat"):
-        new_title = run_async(generate_title_with_ai(st.session_state.messages, thread_id=thread_id))
-        try:
-            set_title(thread_id, new_title)
-        except ConversationUnavailable:
-            reset_chat()
-        st.rerun()
-    if not prompt:
+    title_saved = run_async(generate_automatic_thread_title(thread_id))
+    if title_saved or not prompt:
         st.rerun()
 
 
