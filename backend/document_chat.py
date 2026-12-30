@@ -7,6 +7,8 @@ from contextvars import Context
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from pypdf.errors import PyPdfError
+
 from backend.storage import list_documents, owned_thread
 
 # The standalone app and CLI resolve their modules from this directory.
@@ -36,7 +38,14 @@ def _index_file(thread_id: str, filename: str, data: bytes):
         path = Path(directory) / ("upload" + suffix)
         path.write_bytes(data)
         loader = load_pdf_documents if suffix == ".pdf" else load_text_documents
-        pages = loader(str(path))
+        try:
+            pages = loader(str(path))
+        except PyPdfError as exc:
+            raise ValueError("Choose a readable, unencrypted PDF.") from exc
+        except RuntimeError as exc:
+            if isinstance(exc.__cause__, UnicodeError):
+                raise ValueError("Choose a UTF-8 text file.") from exc
+            raise
     retriever, count = create_retriever(
         pages,
         thread_id=thread_id,
