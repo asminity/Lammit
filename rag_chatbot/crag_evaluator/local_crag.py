@@ -8,7 +8,7 @@ import torch
 from transformers import AutoTokenizer, T5ForSequenceClassification
 
 
-MODEL_DIR = Path(__file__).resolve().parent / "models" / "mindie-crag"
+MODEL_DIR = Path(__file__).resolve().parent / "models" / "fine-tuned-T5-evaluator"
 _inference_lock = Lock()
 
 
